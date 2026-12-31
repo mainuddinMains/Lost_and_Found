@@ -85,13 +85,8 @@ Everything except `/health`, `request-code` and `verify` needs the header `autho
 - An anonymous poster's name is never sent to other people, except the admin of their school or office.
 - In communities, a reported post shows a warning, and is hidden once three different people report it. In schools and offices, reports go to the admin.
 - Once a claim is accepted, that person sees the exact spot and, in communities, the address or contact for the item. Nobody else does.
-<<<<<<< HEAD
-- Rejecting a claim on a found item counts as a false claim: first a warning, then bans of 15 days, 1 month, 2 months and 3 months. They are forgotten after two years. The steps and the two years are at the top of `src/bans.ts`.
-- Communities and schools use those steps. A school's admin can turn them off, and offices never use them.
-=======
 - When rejecting a claim, the poster says whether it was an honest mistake or a scam. A mistake has no effect. A scam counts as a false claim: first a warning, then bans of 15 days, 1 month, 2 months and 3 months. They are forgotten after two years. The steps and the two years are at the top of `src/bans.ts`.
-- Communities and schools use those steps. A school can turn them off (`bans_enabled` in the `groups` table), and offices never use them.
->>>>>>> claude/project-thread-bdpj2t
+- Communities and schools use those steps. A school's admin can turn them off, and offices never use them.
 - A ban stops new posts and claims. The person can still read, and finish a return already agreed.
 - When an item goes back to someone, other waiting claims close without counting as false.
 
