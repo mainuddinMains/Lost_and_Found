@@ -42,10 +42,19 @@ Repeat `--domain` if it uses several, such as `student.school.edu`.
 | `POST /auth/request-code` | Makes a sign-in code for an `email` or `phone` |
 | `POST /auth/verify` | Swaps the code for a token, creating the account the first time |
 | `POST /auth/sign-out` | Ends this sign-in |
-| `GET /me`, `PATCH /me` | Shows your profile, or changes your `displayName` |
+| `GET /me`, `PATCH /me` | Shows your profile, false claims and any ban, or changes your `displayName` |
 | `POST /posts` | Creates a lost or found post |
-| `GET /posts` | Lists posts, newest first. Filters: `kind`, `itemType`, `latitude`, `longitude`, `radiusMetres`. For the next page, send `before` with the last `nextBefore`. |
+| `GET /posts` | Lists posts, newest first. Filters: `kind`, `itemType`, `latitude`, `longitude`, `radiusMetres`, and `mine=true` for your own posts. For the next page, send `before` with the last `nextBefore`. |
 | `GET /posts/:id` | Shows one post |
+| `POST /posts/:id/claims` | Answers a post: "that's mine" on a found item, or "I found it" on a lost one. `details` holds the proof. |
+| `GET /claims`, `GET /claims/:id` | Shows claims you made and claims on your posts. Filter: `postId`. |
+| `POST /claims/:id/accept` | The poster says yes |
+| `POST /claims/:id/reject` | The poster says no, with a `reason`: `honest_mistake` or `scam` |
+| `POST /claims/:id/cancel` | Withdraws a claim, or calls off an accepted one so the item can be claimed again |
+| `GET` and `POST /claims/:id/messages` | The chat, open once a claim is accepted. Send `after` to get only newer messages. |
+| `PUT /claims/:id/share-phone` | Agrees to share your number, or stops, with `share` |
+| `POST /claims/:id/confirm-return` | Confirms the handover. When both people have, the post is marked returned. |
+| `PUT /claims/:id/thank-you` | The owner leaves a `note` |
 
 Everything except `/health`, `request-code` and `verify` needs the header `authorization: Bearer <token>`.
 
@@ -55,11 +64,15 @@ Everything except `/health`, `request-code` and `verify` needs the header `autho
 - An email account sees only its own school's or office's posts. A phone account sees only community posts, by distance.
 - Other people see a rough area of about 280 metres, never the exact spot.
 - An anonymous poster's name is never sent to other people.
-- In communities, the address or contact for a found item stays hidden from others. Sharing it after an accepted claim comes with claims.
+- Once a claim is accepted, that person sees the exact spot and, in communities, the address or contact for the item. Nobody else does.
+- When rejecting a claim, the poster says whether it was an honest mistake or a scam. A mistake has no effect. A scam counts as a false claim: first a warning, then bans of 15 days, 1 month, 2 months and 3 months. They are forgotten after two years. The steps and the two years are at the top of `src/bans.ts`.
+- Communities and schools use those steps. A school can turn them off (`bans_enabled` in the `groups` table), and offices never use them.
+- A ban stops new posts and claims. The person can still read, and finish a return already agreed.
+- When an item goes back to someone, other waiting claims close without counting as false.
 
 ## Not built yet
 
-Sending codes by email and text, photos and automatic blurring, claims, chat, matching and alerts, reports, bans, group admins, one account in both a school and a community, and removing old posts.
+Sending codes by email and text, photos and automatic blurring, matching and alerts, reports of fake posts, group admins, one account in both a school and a community, and removing old posts.
 
 ## Working on the code
 
