@@ -11,6 +11,7 @@ const PAGE_SIZE = 50;
 
 const text = (max: number) => z.string().trim().min(1).max(max);
 const claimBody = z.strictObject({ details: text(1000) });
+const rejectBody = z.strictObject({ reason: z.enum(["honest_mistake", "scam"]) });
 const messageBody = z.strictObject({ body: text(2000) });
 const thankYouBody = z.strictObject({ note: text(500) });
 const sharePhoneBody = z.strictObject({ share: z.boolean() });
@@ -165,14 +166,15 @@ export function claimRoutes(app: FastifyInstance, db: Db): void {
     });
   });
 
+  /** The poster says whether it was an honest mistake or a scam. Only a scam counts as a false claim. */
   app.post("/claims/:id/reject", async (request) => {
     const user = await requireUser(db, request);
+    const { reason } = rejectBody.parse(request.body);
     return change(idParams.parse(request.params).id, user, async (client, claim) => {
       if (!isAuthor(claim, user)) throw notAllowed("Only the person who made the post can reject a claim.");
       requireStatus(claim, "pending", "This claim isn't waiting for an answer.");
       await client.query("UPDATE claims SET status = 'rejected' WHERE id = $1", [claim.id]);
-      // Saying "I found it" about the wrong item is a mix-up, not a false claim.
-      if (claim.post_kind === "found" && claim.bans_apply) await recordFalseClaim(client, claim.claimant_id, claim.id);
+      if (reason === "scam" && claim.bans_apply) await recordFalseClaim(client, claim.claimant_id, claim.id);
     });
   });
 
