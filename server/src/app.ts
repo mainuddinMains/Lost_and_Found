@@ -2,6 +2,7 @@ import rateLimit from "@fastify/rate-limit";
 import Fastify, { type FastifyError, type FastifyInstance } from "fastify";
 import { ZodError, z } from "zod";
 import { authRoutes } from "./auth.js";
+import { claimRoutes } from "./claims.js";
 import type { CodeSender } from "./code-sender.js";
 import type { Db } from "./db.js";
 import { AppError } from "./errors.js";
@@ -38,5 +39,6 @@ export async function buildApp({ db, sender, trustProxy = false, logger = false 
   });
   authRoutes(app, db, sender);
   postRoutes(app, db);
+  claimRoutes(app, db);
   return app;
 }

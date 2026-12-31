@@ -1,8 +1,10 @@
 import type { FastifyInstance } from "fastify";
 import { z } from "zod";
 import { requireUser, type User } from "./auth.js";
+import { requireNotBanned } from "./bans.js";
 import type { Db } from "./db.js";
 import { AppError } from "./errors.js";
+import { id, idParams } from "./input.js";
 
 const PAGE_SIZE = 30;
 const ITEM_TYPES = ["phone", "electronics", "wallet", "keys", "bag", "clothing", "id_card", "document", "bottle", "jewellery", "pet", "other"] as const;
@@ -42,11 +44,10 @@ const listQuery = z
     latitude: z.coerce.number().pipe(latitude).optional(),
     longitude: z.coerce.number().pipe(longitude).optional(),
     radiusMetres: z.coerce.number().min(100).max(100_000).default(1000),
-    before: z.coerce.number().int().positive().max(Number.MAX_SAFE_INTEGER).optional(),
+    before: id.optional(),
+    mine: z.literal("true").optional(),
   })
   .refine((q) => (q.latitude === undefined) === (q.longitude === undefined), "Send latitude and longitude together");
-
-const idParams = z.object({ id: z.coerce.number().int().positive().max(Number.MAX_SAFE_INTEGER) });
 
 interface PostRow {
   id: number;
@@ -62,6 +63,8 @@ interface PostRow {
   anonymous: boolean;
   held_at: string | null;
   holding_details: string | null;
+  status: "open" | "claimed" | "returned";
+  viewer_accepted: boolean;
   created_at: Date;
   exact_lat: number | null;
   exact_lng: number | null;
@@ -69,18 +72,21 @@ interface PostRow {
   rough_lng: number | null;
 }
 
+// $1 is always the person looking.
 const SELECT_POST = `
   SELECT p.*, u.display_name AS author_name,
     ST_Y(p.exact_location::geometry) AS exact_lat, ST_X(p.exact_location::geometry) AS exact_lng,
-    ST_Y(p.rough_location::geometry) AS rough_lat, ST_X(p.rough_location::geometry) AS rough_lng
+    ST_Y(p.rough_location::geometry) AS rough_lat, ST_X(p.rough_location::geometry) AS rough_lng,
+    EXISTS (SELECT 1 FROM claims c WHERE c.post_id = p.id AND c.claimant_id = $1 AND c.status IN ('accepted', 'returned')) AS viewer_accepted
   FROM posts p JOIN users u ON u.id = p.author_id`;
 
 /** The only place a database row becomes a reply, so private fields are decided here. */
 function present(row: PostRow, viewer: User) {
   const mine = row.author_id === viewer.id;
-  // Schools and offices tell everyone which desk has the item. In communities the
-  // address or contact stays private until a claim is accepted (claims come later).
-  const showHolding = mine || row.group_id !== null;
+  // The exact spot is shared once a claim is accepted. So is the address or contact
+  // in communities, while schools and offices tell everyone which desk has the item.
+  const trusted = mine || row.viewer_accepted;
+  const showHolding = trusted || row.group_id !== null;
   return {
     id: row.id,
     kind: row.kind,
@@ -92,8 +98,9 @@ function present(row: PostRow, viewer: User) {
     postedBy: row.anonymous ? null : row.author_name,
     anonymous: row.anonymous,
     mine,
+    status: row.status,
     roughLocation: row.rough_lat === null ? null : { latitude: row.rough_lat, longitude: row.rough_lng },
-    exactLocation: mine && row.exact_lat !== null ? { latitude: row.exact_lat, longitude: row.exact_lng } : null,
+    exactLocation: trusted && row.exact_lat !== null ? { latitude: row.exact_lat, longitude: row.exact_lng } : null,
     heldAt: row.held_at,
     holdingDetails: showHolding ? row.holding_details : null,
     createdAt: row.created_at.toISOString(),
@@ -103,7 +110,7 @@ function present(row: PostRow, viewer: User) {
 export function postRoutes(app: FastifyInstance, db: Db): void {
   async function findPost(id: number, viewer: User) {
     // IS NOT DISTINCT FROM also matches NULL with NULL, which is the community space.
-    const { rows } = await db.query<PostRow>(`${SELECT_POST} WHERE p.id = $1 AND p.group_id IS NOT DISTINCT FROM $2`, [id, viewer.group_id]);
+    const { rows } = await db.query<PostRow>(`${SELECT_POST} WHERE p.id = $2 AND p.group_id IS NOT DISTINCT FROM $3`, [viewer.id, id, viewer.group_id]);
     if (!rows[0]) throw new AppError(404, "post_not_found", "That post doesn't exist.");
     return present(rows[0], viewer);
   }
@@ -111,6 +118,7 @@ export function postRoutes(app: FastifyInstance, db: Db): void {
   app.post("/posts", async (request, reply) => {
     const user = await requireUser(db, request);
     const post = createBody.parse(request.body);
+    await requireNotBanned(db, user.id);
     const inCommunity = user.group_id === null;
 
     if (!post.anonymous && !user.display_name) {
@@ -150,16 +158,18 @@ export function postRoutes(app: FastifyInstance, db: Db): void {
   app.get("/posts", async (request) => {
     const user = await requireUser(db, request);
     const query = listQuery.parse(request.query);
-    if (user.group_id === null && query.latitude === undefined) {
+    if (user.group_id === null && query.latitude === undefined && !query.mine) {
       throw new AppError(400, "location_needed", "Send latitude and longitude to see community posts near you.");
     }
 
-    const values: unknown[] = [user.group_id];
-    const where = ["p.group_id IS NOT DISTINCT FROM $1"];
+    const values: unknown[] = [user.id, user.group_id];
+    const where = ["p.group_id IS NOT DISTINCT FROM $2"];
     const add = (condition: (placeholder: string) => string, value: unknown) => {
       values.push(value);
       where.push(condition(`$${values.length}`));
     };
+    // Your own list keeps returned items. Everyone else only needs the ones still out there.
+    where.push(query.mine ? "p.author_id = $1" : "p.status <> 'returned'");
     if (query.kind) add((p) => `p.kind = ${p}`, query.kind);
     if (query.itemType) add((p) => `p.item_type = ${p}`, query.itemType);
     if (query.before) add((p) => `p.id < ${p}`, query.before);

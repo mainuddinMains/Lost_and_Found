@@ -1,6 +1,7 @@
 import { createHash, randomBytes, randomInt } from "node:crypto";
 import type { FastifyInstance, FastifyRequest } from "fastify";
 import { z } from "zod";
+import { banStatus } from "./bans.js";
 import type { CodeSender } from "./code-sender.js";
 import { transaction, type Db } from "./db.js";
 import { AppError } from "./errors.js";
@@ -145,12 +146,15 @@ export function authRoutes(app: FastifyInstance, db: Db, sender: CodeSender): vo
     return reply.status(204).send();
   });
 
-  app.get("/me", async (request) => profile(await requireUser(db, request)));
+  app.get("/me", async (request) => {
+    const user = await requireUser(db, request);
+    return { ...profile(user), ...(await banStatus(db, user.id)) };
+  });
 
   app.patch("/me", async (request) => {
     const user = await requireUser(db, request);
     const { displayName } = profileBody.parse(request.body);
     await db.query("UPDATE users SET display_name = $1 WHERE id = $2", [displayName, user.id]);
-    return profile({ ...user, display_name: displayName });
+    return { ...profile({ ...user, display_name: displayName }), ...(await banStatus(db, user.id)) };
   });
 }

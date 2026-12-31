@@ -14,7 +14,7 @@ const db = connect(loadConfig().databaseUrl);
 try {
   await migrate(db);
   await transaction(db, async (client) => {
-    const { rows } = await client.query<{ id: number }>("INSERT INTO groups (name, kind) VALUES ($1, $2) RETURNING id", [values.name, values.kind]);
+    const { rows } = await client.query<{ id: number }>("INSERT INTO groups (name, kind, bans_enabled) VALUES ($1, $2, $2 = 'school') RETURNING id", [values.name, values.kind]);
     for (const domain of values.domain!) {
       await client.query("INSERT INTO group_domains (domain, group_id) VALUES ($1, $2)", [domain.toLowerCase(), rows[0]!.id]);
     }
