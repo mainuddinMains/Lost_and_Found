@@ -7,6 +7,7 @@ import type { CodeSender } from "./code-sender.js";
 import type { Db } from "./db.js";
 import { AppError } from "./errors.js";
 import { postRoutes } from "./posts.js";
+import { reportRoutes } from "./reports.js";
 
 interface Options {
   db: Db;
@@ -40,5 +41,6 @@ export async function buildApp({ db, sender, trustProxy = false, logger = false 
   authRoutes(app, db, sender);
   postRoutes(app, db);
   claimRoutes(app, db);
+  reportRoutes(app, db);
   return app;
 }

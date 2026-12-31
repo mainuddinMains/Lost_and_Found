@@ -18,6 +18,7 @@ export interface User {
   phone: string | null;
   group_id: number | null;
   group_name: string | null;
+  is_admin: boolean;
 }
 
 const email = z.string().trim().toLowerCase().max(254).pipe(z.email());
@@ -54,7 +55,7 @@ export async function requireUser(db: Db, request: FastifyRequest): Promise<User
   const token = readToken(request);
   if (token) {
     const { rows } = await db.query<User>(
-      `SELECT u.id, u.display_name, u.email, u.phone, u.group_id, g.name AS group_name
+      `SELECT u.id, u.display_name, u.email, u.phone, u.group_id, u.is_admin, g.name AS group_name
        FROM sessions s JOIN users u ON u.id = s.user_id LEFT JOIN groups g ON g.id = u.group_id
        WHERE s.token_hash = $1 AND s.expires_at > now()`,
       [sha256(token)],
@@ -69,6 +70,7 @@ const profile = (user: User) => ({
   email: user.email,
   phone: user.phone,
   group: user.group_name,
+  isAdmin: user.is_admin,
 });
 
 export function authRoutes(app: FastifyInstance, db: Db, sender: CodeSender): void {

@@ -117,7 +117,7 @@ export function claimRoutes(app: FastifyInstance, db: Db): void {
 
     const claim = await transaction(db, async (client) => {
       const { rows: posts } = await client.query<{ author_id: number; status: string }>(
-        "SELECT author_id, status FROM posts WHERE id = $1 AND group_id IS NOT DISTINCT FROM $2 FOR UPDATE",
+        "SELECT author_id, status FROM posts WHERE id = $1 AND group_id IS NOT DISTINCT FROM $2 AND hidden_at IS NULL FOR UPDATE",
         [postId, user.group_id],
       );
       const post = posts[0];
