@@ -2,29 +2,27 @@ import type { FastifyInstance } from "fastify";
 import { z } from "zod";
 import { requireUser, type User } from "./auth.js";
 import { requireNotBanned } from "./bans.js";
-import type { Db } from "./db.js";
+import { transaction, type Db } from "./db.js";
 import { AppError } from "./errors.js";
-import { id, idParams } from "./input.js";
+import { colour, id, idParams, itemType, latitude, location, longitude } from "./input.js";
+import { BEST_MATCH_FIRST, COULD_MATCH, notifyAboutFound } from "./matching.js";
 
 const PAGE_SIZE = 30;
-const ITEM_TYPES = ["phone", "electronics", "wallet", "keys", "bag", "clothing", "id_card", "document", "bottle", "jewellery", "pet", "other"] as const;
+const MAX_MATCHES = 20;
 
 /** Rough points sit on a grid of about 280 metres, so a post never reveals the exact spot. */
 const ROUGH_GRID_DEGREES = 0.0025;
 const rough = (degrees: number) => Number((Math.round(degrees / ROUGH_GRID_DEGREES) * ROUGH_GRID_DEGREES).toFixed(4));
 
-const latitude = z.number().min(-90).max(90);
-const longitude = z.number().min(-180).max(180);
-
 const common = {
-  itemType: z.enum(ITEM_TYPES),
+  itemType,
   title: z.string().trim().min(3).max(100),
   description: z.string().trim().min(1).max(2000),
-  colour: z.string().trim().toLowerCase().min(1).max(30).optional(),
+  colour: colour.optional(),
   // One day of slack, because "today" depends on the person's time zone.
   happenedOn: z.iso.date().refine((day) => Date.parse(day) <= Date.now() + 86_400_000, "The date can't be in the future"),
   anonymous: z.boolean().default(false),
-  location: z.strictObject({ latitude, longitude }).optional(),
+  location: location.optional(),
 };
 
 const createBody = z.discriminatedUnion("kind", [
@@ -40,7 +38,7 @@ const createBody = z.discriminatedUnion("kind", [
 const listQuery = z
   .strictObject({
     kind: z.enum(["lost", "found"]).optional(),
-    itemType: z.enum(ITEM_TYPES).optional(),
+    itemType: itemType.optional(),
     latitude: z.coerce.number().pipe(latitude).optional(),
     longitude: z.coerce.number().pipe(longitude).optional(),
     radiusMetres: z.coerce.number().min(100).max(100_000).default(1000),
@@ -148,20 +146,24 @@ export function postRoutes(app: FastifyInstance, db: Db): void {
     }
 
     const { latitude: lat = null, longitude: lng = null } = post.location ?? {};
-    const { rows } = await db.query<{ id: number }>(
-      `INSERT INTO posts (author_id, group_id, kind, item_type, title, description, colour, happened_on, anonymous,
-         held_at, holding_details, exact_location, rough_location)
-       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11,
-         ST_MakePoint($12, $13)::geography, ST_MakePoint($14, $15)::geography)
-       RETURNING id`,
-      [
-        user.id, user.group_id, post.kind, post.itemType, post.title, post.description, post.colour ?? null, post.happenedOn, post.anonymous,
-        post.kind === "found" ? post.heldAt : null,
-        post.kind === "found" ? (post.holdingDetails ?? null) : null,
-        lng, lat, lng === null ? null : rough(lng), lat === null ? null : rough(lat),
-      ],
-    );
-    return reply.status(201).send(await findPost(rows[0]!.id, user));
+    const postId = await transaction(db, async (client) => {
+      const { rows } = await client.query<{ id: number }>(
+        `INSERT INTO posts (author_id, group_id, kind, item_type, title, description, colour, happened_on, anonymous,
+           held_at, holding_details, exact_location, rough_location)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11,
+           ST_MakePoint($12, $13)::geography, ST_MakePoint($14, $15)::geography)
+         RETURNING id`,
+        [
+          user.id, user.group_id, post.kind, post.itemType, post.title, post.description, post.colour ?? null, post.happenedOn, post.anonymous,
+          post.kind === "found" ? post.heldAt : null,
+          post.kind === "found" ? (post.holdingDetails ?? null) : null,
+          lng, lat, lng === null ? null : rough(lng), lat === null ? null : rough(lat),
+        ],
+      );
+      if (post.kind === "found") await notifyAboutFound(client, rows[0]!.id);
+      return rows[0]!.id;
+    });
+    return reply.status(201).send(await findPost(postId, user));
   });
 
   app.get("/posts", async (request) => {
@@ -203,5 +205,21 @@ export function postRoutes(app: FastifyInstance, db: Db): void {
   app.get("/posts/:id", async (request) => {
     const user = await requireUser(db, request);
     return findPost(idParams.parse(request.params).id, user);
+  });
+
+  /** Possible matches for your own post, best first: found items for a lost post, and the reverse. */
+  app.get("/posts/:id/matches", async (request) => {
+    const user = await requireUser(db, request);
+    const post = await findPost(idParams.parse(request.params).id, user);
+    if (!post.mine) throw new AppError(403, "not_allowed", "You can only see matches for your own posts.");
+    const [own, other] = post.kind === "lost" ? ["l", "f"] : ["f", "l"];
+    const { rows } = await db.query<PostRow>(
+      `${SELECT_POST}
+       JOIN (SELECT ${other}.id, row_number() OVER (ORDER BY ${BEST_MATCH_FIRST}) AS rank
+             FROM posts l JOIN posts f ON ${COULD_MATCH} WHERE ${own}.id = $2) m ON m.id = p.id
+       ORDER BY m.rank LIMIT ${MAX_MATCHES}`,
+      [user.id, post.id],
+    );
+    return { posts: rows.map((row) => present(row, user)) };
   });
 }

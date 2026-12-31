@@ -6,6 +6,7 @@ import { claimRoutes } from "./claims.js";
 import type { CodeSender } from "./code-sender.js";
 import type { Db } from "./db.js";
 import { AppError } from "./errors.js";
+import { matchingRoutes } from "./matching.js";
 import { postRoutes } from "./posts.js";
 import { reportRoutes } from "./reports.js";
 
@@ -42,5 +43,6 @@ export async function buildApp({ db, sender, trustProxy = false, logger = false 
   postRoutes(app, db);
   claimRoutes(app, db);
   reportRoutes(app, db);
+  matchingRoutes(app, db);
   return app;
 }
