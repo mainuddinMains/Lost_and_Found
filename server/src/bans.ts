@@ -9,16 +9,35 @@ const STEPS: (string | null)[] = [null, "15 days", "1 month", "2 months", "3 mon
 /** Older false claims are forgotten, so the steps start again at a warning. */
 const REMEMBERED_FOR = "2 years";
 
+const lockUser = (db: Queryable, userId: number) => db.query("SELECT 1 FROM users WHERE id = $1 FOR UPDATE", [userId]);
+
+/** Sets each false claim's ban from how many the person already had in the two years before it. */
+async function applySteps(db: Queryable, userId: number): Promise<void> {
+  await db.query(
+    `UPDATE false_claims f
+     SET banned_until = f.created_at + (($2::text[])[LEAST(e.earlier, $3 - 1) + 1])::interval
+     FROM (SELECT a.id, count(b.id)::int AS earlier
+           FROM false_claims a
+           LEFT JOIN false_claims b ON b.user_id = a.user_id AND b.id < a.id AND b.created_at > a.created_at - $4::interval
+           WHERE a.user_id = $1 GROUP BY a.id) e
+     WHERE f.id = e.id`,
+    [userId, STEPS, STEPS.length, REMEMBERED_FOR],
+  );
+}
+
 /** Records a false claim and applies the next step. Run it inside a transaction. */
 export async function recordFalseClaim(db: Queryable, userId: number, claimId: number): Promise<void> {
   // Two claims rejected at once must count as two steps, not the same step twice.
-  await db.query("SELECT 1 FROM users WHERE id = $1 FOR UPDATE", [userId]);
-  const { rows } = await db.query<{ count: number }>(
-    "SELECT count(*) FROM false_claims WHERE user_id = $1 AND created_at > now() - $2::interval",
-    [userId, REMEMBERED_FOR],
-  );
-  const step = STEPS[Math.min(rows[0]!.count, STEPS.length - 1)];
-  await db.query("INSERT INTO false_claims (user_id, claim_id, banned_until) VALUES ($1, $2, now() + $3::interval)", [userId, claimId, step]);
+  await lockUser(db, userId);
+  await db.query("INSERT INTO false_claims (user_id, claim_id) VALUES ($1, $2)", [userId, claimId]);
+  await applySteps(db, userId);
+}
+
+/** Removes a mistaken false claim. Later ones move down a step, so their bans get shorter too. Run it inside a transaction. */
+export async function undoFalseClaim(db: Queryable, userId: number, falseClaimId: number): Promise<void> {
+  await lockUser(db, userId);
+  await db.query("DELETE FROM false_claims WHERE id = $1", [falseClaimId]);
+  await applySteps(db, userId);
 }
 
 export async function banStatus(db: Queryable, userId: number): Promise<{ falseClaims: number; bannedUntil: string | null }> {
