@@ -64,7 +64,7 @@ interface PostRow {
   anonymous: boolean;
   held_at: string | null;
   holding_details: string | null;
-  status: "open" | "claimed" | "returned";
+  status: "open" | "claimed" | "returned" | "archived";
   viewer_accepted: boolean;
   hidden_at: Date | null;
   reported: boolean;
@@ -190,8 +190,8 @@ export function postRoutes(app: FastifyInstance, db: Db, photos: PhotoStore): vo
       values.push(value);
       where.push(condition(`$${values.length}`));
     };
-    // Your own list keeps returned items. Everyone else only needs the ones still out there.
-    where.push(query.mine ? "p.author_id = $1" : "p.status <> 'returned' AND p.hidden_at IS NULL");
+    // Your own list keeps returned and archived items. Everyone else only needs the ones still out there.
+    where.push(query.mine ? "p.author_id = $1" : "p.status IN ('open', 'claimed') AND p.hidden_at IS NULL");
     if (query.kind) add((p) => `p.kind = ${p}`, query.kind);
     if (query.itemType) add((p) => `p.item_type = ${p}`, query.itemType);
     if (query.before) add((p) => `p.id < ${p}`, query.before);

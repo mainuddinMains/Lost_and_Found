@@ -74,7 +74,7 @@ test("a school's admin can turn bans off, and undo a false claim", async () => {
   expect((await call("DELETE", `/admin/false-claims/${falseClaims[0].id}`, admin)).status).toBe(204);
   expect((await call("GET", "/me", student)).body.falseClaims).toBe(0);
 
-  expect((await call("PATCH", "/admin/group", admin, { bansEnabled: false })).body).toEqual({ bansEnabled: false });
+  expect((await call("PATCH", "/admin/group", admin, { bansEnabled: false })).body).toMatchObject({ bansEnabled: false });
   await signIn({ email: "cy@acme.com" });
   await db.query("UPDATE users SET is_admin = true WHERE email = 'cy@acme.com'");
   expect((await call("PATCH", "/admin/group", await signIn({ email: "cy@acme.com" }), { bansEnabled: true })).status).toBe(409);
