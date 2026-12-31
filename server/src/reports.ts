@@ -12,7 +12,11 @@ const PAGE_SIZE = 100;
 
 const reportBody = z.strictObject({ reason: z.string().trim().min(1).max(500) });
 const listQuery = z.strictObject({ before: id.optional() });
-const groupBody = z.strictObject({ bansEnabled: z.boolean() });
+const days = (min: number) => z.number().int().min(min).max(3650).optional();
+const groupBody = z
+  .strictObject({ bansEnabled: z.boolean().optional(), archiveAfterDays: days(7), keepPhotosDays: days(7), keepPostsDays: days(30) })
+  .refine((body) => Object.values(body).some((value) => value !== undefined), "Send at least one setting");
+const GROUP_SETTINGS = `bans_enabled AS "bansEnabled", archive_after_days AS "archiveAfterDays", keep_photos_days AS "keepPhotosDays", keep_posts_days AS "keepPostsDays"`;
 
 type Admin = User & { group_id: number };
 
@@ -76,12 +80,24 @@ export function reportRoutes(app: FastifyInstance, db: Db): void {
     return reply.status(204).send();
   });
 
+  app.get("/admin/group", async (request) => {
+    const admin = await requireAdmin(db, request);
+    const { rows } = await db.query(`SELECT ${GROUP_SETTINGS} FROM groups WHERE id = $1`, [admin.group_id]);
+    return rows[0];
+  });
+
+  /** Changes only the settings that are sent. Shorter limits take effect at the next clean-up. */
   app.patch("/admin/group", async (request) => {
     const admin = await requireAdmin(db, request);
-    const { bansEnabled } = groupBody.parse(request.body);
-    const { rowCount } = await db.query("UPDATE groups SET bans_enabled = $1 WHERE id = $2 AND (kind = 'school' OR NOT $1)", [bansEnabled, admin.group_id]);
-    if (rowCount === 0) throw new AppError(409, "no_bans_in_offices", "Offices don't use bans.");
-    return { bansEnabled };
+    const body = groupBody.parse(request.body);
+    const { rows } = await db.query(
+      `UPDATE groups SET bans_enabled = COALESCE($1, bans_enabled), archive_after_days = COALESCE($2, archive_after_days),
+         keep_photos_days = COALESCE($3, keep_photos_days), keep_posts_days = COALESCE($4, keep_posts_days)
+       WHERE id = $5 AND (kind = 'school' OR $1 IS NOT TRUE) RETURNING ${GROUP_SETTINGS}`,
+      [body.bansEnabled ?? null, body.archiveAfterDays ?? null, body.keepPhotosDays ?? null, body.keepPostsDays ?? null, admin.group_id],
+    );
+    if (!rows[0]) throw new AppError(409, "no_bans_in_offices", "Offices don't use bans.");
+    return rows[0];
   });
 
   /** So a school's admin can see the false claims behind bans, and undo a mistaken one. */

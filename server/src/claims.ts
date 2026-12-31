@@ -125,6 +125,7 @@ export function claimRoutes(app: FastifyInstance, db: Db): void {
       const post = posts[0];
       if (!post) throw new AppError(404, "post_not_found", "That post doesn't exist.");
       if (post.author_id === user.id) throw notAllowed("This is your own post.");
+      if (post.status === "archived") throw new AppError(409, "post_archived", "This post is archived, so it can't be claimed any more.");
       if (post.status !== "open") throw new AppError(409, "already_claimed", "This item has already been claimed.");
       const { rows } = await client.query<{ id: number }>(
         `INSERT INTO claims (post_id, claimant_id, details) VALUES ($1, $2, $3)
@@ -162,7 +163,8 @@ export function claimRoutes(app: FastifyInstance, db: Db): void {
       if (!isAuthor(claim, user)) throw notAllowed("Only the person who made the post can accept a claim.");
       requireStatus(claim, "pending", "This claim isn't waiting for an answer.");
       if (claim.post_hidden) throw new AppError(409, "post_hidden", "This post was hidden, so claims on it can't be accepted.");
-      const post = await client.query("UPDATE posts SET status = 'claimed' WHERE id = $1 AND status = 'open'", [claim.post_id]);
+      // Someone who answered before the post was archived can still get the item back.
+      const post = await client.query("UPDATE posts SET status = 'claimed' WHERE id = $1 AND status IN ('open', 'archived')", [claim.post_id]);
       if (post.rowCount === 0) throw new AppError(409, "already_claimed", "You have already accepted another claim.");
       await client.query("UPDATE claims SET status = 'accepted' WHERE id = $1", [claim.id]);
     });

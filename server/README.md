@@ -73,7 +73,7 @@ For the admin of a school or office:
 | --- | --- |
 | `GET /admin/reports` | Lists reported posts and the reasons |
 | `POST /admin/posts/:id/remove` or `/dismiss-reports` | Removes a post, or clears its reports |
-| `PATCH /admin/group` | Turns a school's false-claim bans on or off with `bansEnabled` |
+| `GET /admin/group`, `PATCH /admin/group` | Shows or changes the group's settings: `bansEnabled` (schools only), `archiveAfterDays`, `keepPhotosDays` and `keepPostsDays` |
 | `GET /admin/false-claims`, `DELETE /admin/false-claims/:id` | Lists the school's false claims, or undoes one. Its ban goes, and later ones move down a step. |
 
 Everything except `/health`, `request-code` and `verify` needs the header `authorization: Bearer <token>`.
@@ -100,13 +100,27 @@ Upload the picture first, then create the post with `"photo": {"id": "..."}`. Th
 - In communities, a reported post shows a warning, and is hidden once three different people report it. In schools and offices, reports go to the admin.
 - Once a claim is accepted, that person sees the exact spot and, in communities, the address or contact for the item. Nobody else does.
 - When rejecting a claim, the poster says whether it was an honest mistake or a scam. A mistake has no effect. A scam counts as a false claim: first a warning, then bans of 15 days, 1 month, 2 months and 3 months. They are forgotten after two years. The steps and the two years are at the top of `src/bans.ts`.
-- Communities and schools use those steps. A school's admin can turn them off, and offices never use them.
+- Communities and schools use those steps. A school's admin can turn them off, which also pauses bans already given. Offices never use them.
 - A ban stops new posts and claims. The person can still read, and finish a return already agreed.
 - When an item goes back to someone, other waiting claims close without counting as false.
 
+## How long things are kept
+
+The server cleans up when it starts and then every hour. What it deletes can't be brought back.
+
+| What | Limit |
+| --- | --- |
+| Unclaimed posts | Archived after 30 days. Only the author still lists them, and nobody can make a new claim. Claims made before that can still be accepted. |
+| Photos | Deleted 30 days after posting |
+| Posts, with their claims, chat, reports and notifications | Deleted one year after posting |
+| False claims | Forgotten after two years, or when a ban they led to ends, if that is later |
+| Photo drafts that were never posted | Deleted after a day |
+
+The first three are counted from the day of the post, and a school's or office's admin can change them for their group. A shorter limit also applies to what is already there, from the next clean-up. The limits for communities are at the top of `src/clean-up.ts`.
+
 ## Not built yet
 
-Sending codes by email and text, deleting photos after 30 days, push notifications on the phone (the app can already read them from `/notifications`), one account in both a school and a community, and removing old posts.
+Sending codes by email and text, push notifications on the phone (the app can already read them from `/notifications`), and one account in both a school and a community.
 
 ## Working on the code
 

@@ -48,9 +48,13 @@ Each step is one pull request, and each has one database file in `server/migrati
 - **How:** the photo is uploaded as a draft, previewed, then attached when the post is made. ID cards and documents are hidden first, by shrinking the picture to 24 pixels, and only the safe parts are put back. If the name or face isn't found, it stays hidden. The original is deleted once posted. Text is read with Tesseract, and faces are found with a small built-in model.
 - **Where:** `005_photos.sql`, `src/photos.ts` (files, uploads), `src/photo-blur.ts` (the blur rules), `src/text-finder.ts`, `src/face-finder.ts`, `models/`. Tests: `test/photos.test.ts`, with a drawing of a made-up card in `test/fixtures/`.
 
-### Next
+### 6. Clean-up of old data (done)
 
-6. Clean-up of old data: photos after 30 days, post text and messages after one year, and unclaimed posts archived after 30 days.
+- **What:** unclaimed posts are archived after 30 days, photos deleted after 30 days, and posts with their chats deleted after one year. A school's or office's admin can change these limits. False claims are forgotten after two years. Turning a school's bans off also pauses bans already given.
+- **How:** `cleanUp` runs at start-up and every hour. Archiving sets `posts.status` to `archived`. Deleting a post removes its claims, chat, reports and notifications through the database's `ON DELETE CASCADE`; photo files are removed first, by code. A new table that points to posts must cascade too.
+- **Where:** `006_clean_up.sql`, `src/clean-up.ts`, `forgetOldFalseClaims` in `src/bans.ts`, `/admin/group` in `src/reports.ts`, started in `src/main.ts`. Tests: `test/clean-up.test.ts`.
+
+### Next
 
 Not planned in detail yet: sending codes by email and text, push notifications, linking one account to both a school and a community, then the app and the website.
 
@@ -67,6 +71,7 @@ All paths are inside `server/`.
 | Reports and everything under `/admin` | `src/reports.ts` |
 | Uploading, storing and showing photos | `src/photos.ts` |
 | What gets blurred on a photo | `src/photo-blur.ts` |
+| How long things are kept, archiving | `src/clean-up.ts` (community limits at the top) |
 | What counts as a match, alerts, notifications | `src/matching.ts` |
 | Input checks shared by several files, such as item types | `src/input.ts` |
 | Turning errors into replies, rate limits, adding routes | `src/app.ts` |

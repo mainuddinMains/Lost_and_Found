@@ -40,11 +40,22 @@ export async function undoFalseClaim(db: Queryable, userId: number, falseClaimId
   await applySteps(db, userId);
 }
 
+/** Deletes false claims that no longer count. One that led to a ban still running stays until the ban ends. */
+export async function forgetOldFalseClaims(db: Queryable): Promise<void> {
+  await db.query(
+    `DELETE FROM false_claims f WHERE f.created_at < now() - $1::interval
+       AND NOT EXISTS (SELECT 1 FROM false_claims later WHERE later.user_id = f.user_id AND later.banned_until > now())`,
+    [REMEMBERED_FOR],
+  );
+}
+
+/** While a school has bans turned off, its people's bans are paused. */
 export async function banStatus(db: Queryable, userId: number): Promise<{ falseClaims: number; bannedUntil: string | null }> {
   const { rows } = await db.query<{ count: number; until: Date | null }>(
-    `SELECT count(*) FILTER (WHERE created_at > now() - $2::interval) AS count,
-       max(banned_until) FILTER (WHERE banned_until > now()) AS until
-     FROM false_claims WHERE user_id = $1`,
+    `SELECT count(*) FILTER (WHERE f.created_at > now() - $2::interval) AS count,
+       max(f.banned_until) FILTER (WHERE f.banned_until > now() AND COALESCE(g.bans_enabled, true)) AS until
+     FROM false_claims f JOIN users u ON u.id = f.user_id LEFT JOIN groups g ON g.id = u.group_id
+     WHERE f.user_id = $1`,
     [userId, REMEMBERED_FOR],
   );
   return { falseClaims: rows[0]!.count, bannedUntil: rows[0]!.until?.toISOString() ?? null };
