@@ -7,17 +7,19 @@ import type { CodeSender } from "./code-sender.js";
 import type { Db } from "./db.js";
 import { AppError } from "./errors.js";
 import { matchingRoutes } from "./matching.js";
+import { PhotoStore, photoRoutes } from "./photos.js";
 import { postRoutes } from "./posts.js";
 import { reportRoutes } from "./reports.js";
 
 interface Options {
   db: Db;
   sender: CodeSender;
+  photoDirectory: string;
   trustProxy?: boolean;
   logger?: boolean;
 }
 
-export async function buildApp({ db, sender, trustProxy = false, logger = false }: Options): Promise<FastifyInstance> {
+export async function buildApp({ db, sender, photoDirectory, trustProxy = false, logger = false }: Options): Promise<FastifyInstance> {
   const app = Fastify({ trustProxy, logger });
 
   app.setErrorHandler((error: FastifyError | AppError | ZodError, request, reply) => {
@@ -40,7 +42,9 @@ export async function buildApp({ db, sender, trustProxy = false, logger = false 
     return { status: "ok" };
   });
   authRoutes(app, db, sender);
-  postRoutes(app, db);
+  const photos = new PhotoStore(db, photoDirectory);
+  photoRoutes(app, db, photos);
+  postRoutes(app, db, photos);
   claimRoutes(app, db);
   reportRoutes(app, db);
   matchingRoutes(app, db);

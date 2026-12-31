@@ -42,9 +42,14 @@ Each step is one pull request, and each has one database file in `server/migrati
 - **How:** the matching rules are SQL shared by the suggestions and the notifications. Notifications are written in the same transaction as the new post.
 - **Where:** `004_matching.sql`, `src/matching.ts`, and `GET /posts/:id/matches` in `src/posts.ts`. Tests: `test/matching.test.ts`.
 
+### 5. Photos with automatic blur (done)
+
+- **What:** a post can have one photo. ID cards show only the owner's name and face, and other documents are fully blurred.
+- **How:** the photo is uploaded as a draft, previewed, then attached when the post is made. ID cards and documents are hidden first, by shrinking the picture to 24 pixels, and only the safe parts are put back. If the name or face isn't found, it stays hidden. The original is deleted once posted. Text is read with Tesseract, and faces are found with a small built-in model.
+- **Where:** `005_photos.sql`, `src/photos.ts` (files, uploads), `src/photo-blur.ts` (the blur rules), `src/text-finder.ts`, `src/face-finder.ts`, `models/`. Tests: `test/photos.test.ts`, with a drawing of a made-up card in `test/fixtures/`.
+
 ### Next
 
-5. Photos, with automatic blurring of ID cards and documents.
 6. Clean-up of old data: photos after 30 days, post text and messages after one year, and unclaimed posts archived after 30 days.
 
 Not planned in detail yet: sending codes by email and text, push notifications, linking one account to both a school and a community, then the app and the website.
@@ -60,6 +65,8 @@ All paths are inside `server/`.
 | Claims, chat, phone sharing, handover, thank-you note | `src/claims.ts` |
 | Ban steps, and how long false claims count | `src/bans.ts` (constants at the top) |
 | Reports and everything under `/admin` | `src/reports.ts` |
+| Uploading, storing and showing photos | `src/photos.ts` |
+| What gets blurred on a photo | `src/photo-blur.ts` |
 | What counts as a match, alerts, notifications | `src/matching.ts` |
 | Input checks shared by several files, such as item types | `src/input.ts` |
 | Turning errors into replies, rate limits, adding routes | `src/app.ts` |
@@ -90,7 +97,7 @@ Mains, the owner, decided these. Ask before changing one.
 - **Private by default.** Other people never get the exact location, or the name on an anonymous post. In communities they also don't get the address or contact for an item until their claim is accepted. A school's or office's admin can see who made an anonymous post.
 - **Honest mistakes are fine.** Only a rejection marked `scam` counts as a false claim. The steps are a warning, 15 days, 1 month, 2 months, then 3 months. No ban is permanent. They are forgotten after two years.
 - **Offices never ban.** Schools do unless their admin turns it off. Communities always do.
-- **ID cards and documents must be blurred automatically** when photos arrive. Only the owner's name and photo on an ID card stay readable.
+- **ID cards and documents must be blurred automatically** on the server, even if the poster forgets. Only the owner's name and photo on an ID card stay readable. When unsure, leave it blurred.
 - **No money.** No tips and no points, only a thank-you note.
 - **No outside backend service** such as Supabase or Firebase. Sending text messages is the one exception.
 
@@ -101,7 +108,7 @@ Mains, the owner, decided these. Ask before changing one.
 - When two requests could clash, use a transaction and lock the row, as `claims.ts` does.
 - Never edit a migration that is already on `main`. Add the next number.
 - Test each rule through real requests, as the existing tests do. Include who must *not* be able to do it.
-- Never commit secrets or real people's data, and never log sign-in codes outside development.
+- Never commit secrets or real people's data or photos, and never log sign-in codes outside development.
 
 ## How work is done
 

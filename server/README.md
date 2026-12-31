@@ -59,6 +59,9 @@ docker compose exec server node dist/scripts/set-admin.js --email person@school.
 | `PUT /claims/:id/share-phone` | Agrees to share your number, or stops, with `share` |
 | `POST /claims/:id/confirm-return` | Confirms the handover. When both people have, the post is marked returned. |
 | `PUT /claims/:id/thank-you` | The owner leaves a `note` |
+| `POST /photos` | Uploads a picture (JPEG, PNG or WebP, up to 10 MB) as a draft, and gives its `id` |
+| `POST /photos/:id/preview` | Shows the blurred result before posting, for an `itemType` and the choices below |
+| `GET /posts/:id/photo` | The post's picture, for people who can see the post |
 | `GET /posts/:id/matches` | Lists possible matches for your own post, best first |
 | `GET /notifications`, `POST /notifications/read` | Lists new found items that fit your lost post or an alert, and marks them read `upTo` an id |
 | `GET /alerts`, `POST /alerts`, `DELETE /alerts/:id` | Your alerts, such as "blue bags found near here". `near` takes a place and `radiusMetres`. |
@@ -75,11 +78,23 @@ For the admin of a school or office:
 
 Everything except `/health`, `request-code` and `verify` needs the header `authorization: Bearer <token>`.
 
+### Photos
+
+Upload the picture first, then create the post with `"photo": {"id": "..."}`. These choices go inside `photo`, or in the preview:
+
+- `softBlur`: slightly blurs an ordinary item.
+- `nameOnCard`: the owner's name on an ID card, so the server can find it and leave it readable.
+- `clearAreas`: the parts of an ID card to leave clear, as fractions of the picture. The preview returns the ones it found, and the app can send them back moved or resized.
+
 ## Rules already in place
 
 - There are no passwords. People prove they own a school or work email, or a phone number, with a code.
 - An email account sees only its own school's or office's posts. A phone account sees only community posts, by distance.
 - Other people see a rough area of about 280 metres, never the exact spot.
+- On an ID card, only the owner's name and face stay clear. Everything else is blurred, and so are the name and face when the server can't find them. Numbers it can read stay blurred even if the poster marks them as clear.
+- Other documents are blurred completely. Ordinary items are clear, or slightly blurred if the poster likes.
+- Blurring happens on this server, with no outside service. The unblurred original is deleted once the post is made, and hidden data such as the GPS position is removed on upload.
+- The server relies on the item type the poster picks. It can't yet tell that a photo posted as "other" shows an ID card.
 - A lost and a found post can match when they have the same item type, sit in the same school, office or area (within 5 km), and the item was found no earlier than the day before it was lost. Matches with a fitting colour come first, then the nearest. Only a fitting colour sends a notification.
 - An anonymous poster's name is never sent to other people, except the admin of their school or office.
 - In communities, a reported post shows a warning, and is hidden once three different people report it. In schools and offices, reports go to the admin.
@@ -91,7 +106,7 @@ Everything except `/health`, `request-code` and `verify` needs the header `autho
 
 ## Not built yet
 
-Sending codes by email and text, photos and automatic blurring, push notifications on the phone (the app can already read them from `/notifications`), one account in both a school and a community, and removing old posts.
+Sending codes by email and text, deleting photos after 30 days, push notifications on the phone (the app can already read them from `/notifications`), one account in both a school and a community, and removing old posts.
 
 ## Working on the code
 

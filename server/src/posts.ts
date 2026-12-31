@@ -1,4 +1,5 @@
 import type { FastifyInstance } from "fastify";
+import type pg from "pg";
 import { z } from "zod";
 import { requireUser, type User } from "./auth.js";
 import { requireNotBanned } from "./bans.js";
@@ -6,6 +7,7 @@ import { transaction, type Db } from "./db.js";
 import { AppError } from "./errors.js";
 import { colour, id, idParams, itemType, latitude, location, longitude } from "./input.js";
 import { BEST_MATCH_FIRST, COULD_MATCH, notifyAboutFound } from "./matching.js";
+import { blurChoices, type PhotoStore } from "./photos.js";
 
 const PAGE_SIZE = 30;
 const MAX_MATCHES = 20;
@@ -23,6 +25,7 @@ const common = {
   happenedOn: z.iso.date().refine((day) => Date.parse(day) <= Date.now() + 86_400_000, "The date can't be in the future"),
   anonymous: z.boolean().default(false),
   location: location.optional(),
+  photo: z.strictObject({ id: z.uuid(), ...blurChoices }).optional(),
 };
 
 const createBody = z.discriminatedUnion("kind", [
@@ -65,6 +68,7 @@ interface PostRow {
   viewer_accepted: boolean;
   hidden_at: Date | null;
   reported: boolean;
+  photo_file: string | null;
   created_at: Date;
   exact_lat: number | null;
   exact_lng: number | null;
@@ -74,12 +78,12 @@ interface PostRow {
 
 // $1 is always the person looking.
 const SELECT_POST = `
-  SELECT p.*, u.display_name AS author_name,
+  SELECT p.*, u.display_name AS author_name, ph.file AS photo_file,
     ST_Y(p.exact_location::geometry) AS exact_lat, ST_X(p.exact_location::geometry) AS exact_lng,
     ST_Y(p.rough_location::geometry) AS rough_lat, ST_X(p.rough_location::geometry) AS rough_lng,
     EXISTS (SELECT 1 FROM claims c WHERE c.post_id = p.id AND c.claimant_id = $1 AND c.status IN ('accepted', 'returned')) AS viewer_accepted,
     EXISTS (SELECT 1 FROM reports r WHERE r.post_id = p.id) AS reported
-  FROM posts p JOIN users u ON u.id = p.author_id`;
+  FROM posts p JOIN users u ON u.id = p.author_id LEFT JOIN photos ph ON ph.post_id = p.id`;
 
 /** The only place a database row becomes a reply, so private fields are decided here. */
 function present(row: PostRow, viewer: User) {
@@ -104,6 +108,7 @@ function present(row: PostRow, viewer: User) {
     // In communities everyone sees a warning. Elsewhere the report goes to the admin.
     reported: row.reported && (row.group_id === null || viewer.is_admin),
     hidden: row.hidden_at !== null,
+    photo: row.photo_file ? `/posts/${row.id}/photo` : null,
     roughLocation: row.rough_lat === null ? null : { latitude: row.rough_lat, longitude: row.rough_lng },
     exactLocation: trusted && row.exact_lat !== null ? { latitude: row.exact_lat, longitude: row.exact_lng } : null,
     heldAt: row.held_at,
@@ -112,15 +117,17 @@ function present(row: PostRow, viewer: User) {
   };
 }
 
-export function postRoutes(app: FastifyInstance, db: Db): void {
-  async function findPost(id: number, viewer: User) {
+export function postRoutes(app: FastifyInstance, db: Db, photos: PhotoStore): void {
+  async function findRow(id: number, viewer: User): Promise<PostRow> {
     // IS NOT DISTINCT FROM also matches NULL with NULL, which is the community space.
     const { rows } = await db.query<PostRow>(`${SELECT_POST} WHERE p.id = $2 AND p.group_id IS NOT DISTINCT FROM $3`, [viewer.id, id, viewer.group_id]);
     const post = rows[0];
     // A hidden post stays visible to its author, the admin, and someone already collecting the item.
     if (!post || (post.hidden_at && post.author_id !== viewer.id && !post.viewer_accepted && !viewer.is_admin)) throw new AppError(404, "post_not_found", "That post doesn't exist.");
-    return present(post, viewer);
+    return post;
   }
+
+  const findPost = async (id: number, viewer: User) => present(await findRow(id, viewer), viewer);
 
   app.post("/posts", async (request, reply) => {
     const user = await requireUser(db, request);
@@ -146,7 +153,7 @@ export function postRoutes(app: FastifyInstance, db: Db): void {
     }
 
     const { latitude: lat = null, longitude: lng = null } = post.location ?? {};
-    const postId = await transaction(db, async (client) => {
+    const createPost = async (client: pg.PoolClient) => {
       const { rows } = await client.query<{ id: number }>(
         `INSERT INTO posts (author_id, group_id, kind, item_type, title, description, colour, happened_on, anonymous,
            held_at, holding_details, exact_location, rough_location)
@@ -162,7 +169,11 @@ export function postRoutes(app: FastifyInstance, db: Db): void {
       );
       if (post.kind === "found") await notifyAboutFound(client, rows[0]!.id);
       return rows[0]!.id;
-    });
+    };
+    const { photo } = post;
+    const postId = photo
+      ? await photos.publish(user.id, photo.id, { itemType: post.itemType, ...photo }, createPost)
+      : await transaction(db, createPost);
     return reply.status(201).send(await findPost(postId, user));
   });
 
@@ -205,6 +216,13 @@ export function postRoutes(app: FastifyInstance, db: Db): void {
   app.get("/posts/:id", async (request) => {
     const user = await requireUser(db, request);
     return findPost(idParams.parse(request.params).id, user);
+  });
+
+  app.get("/posts/:id/photo", async (request, reply) => {
+    const user = await requireUser(db, request);
+    const { photo_file } = await findRow(idParams.parse(request.params).id, user);
+    if (!photo_file) throw new AppError(404, "photo_not_found", "This post has no photo.");
+    return reply.type("image/jpeg").header("cache-control", "private, max-age=3600").send(await photos.read(photo_file));
   });
 
   /** Possible matches for your own post, best first: found items for a lost post, and the reverse. */
