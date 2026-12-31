@@ -11,13 +11,17 @@
     "build": "tsc -p tsconfig.build.json",
     "start": "node dist/src/main.js",
     "group:add": "tsx --env-file-if-exists=.env scripts/add-group.ts",
+    "admin:set": "tsx --env-file-if-exists=.env scripts/set-admin.ts",
     "typecheck": "tsc --noEmit",
     "test": "vitest run"
   },
   "dependencies": {
     "@fastify/rate-limit": "^11.3.1",
+    "@tesseract.js-data/eng": "^1.0.0",
     "fastify": "^5.12.10",
     "pg": "^8.23.1",
+    "sharp": "^0.35.6",
+    "tesseract.js": "^7.0.0",
     "zod": "^4.6.7"
   },
   "devDependencies": {

@@ -7,7 +7,7 @@ const config = loadConfig();
 const db = connect(config.databaseUrl);
 await migrate(db);
 
-const app = await buildApp({ db, sender: consoleSender, trustProxy: config.trustProxy, logger: true });
+const app = await buildApp({ db, sender: consoleSender, photoDirectory: config.photoDirectory, trustProxy: config.trustProxy, logger: true });
 app.log.warn("Sign-in codes are printed in this log, not sent. Don't open this server to real people yet.");
 await app.listen({ host: config.host, port: config.port });
 

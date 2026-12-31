@@ -20,6 +20,8 @@ services:
     build: ./server
     environment:
       DATABASE_URL: postgres://lostfound:${POSTGRES_PASSWORD:-lostfound}@database:5432/lostfound
+    volumes:
+      - photos:/app/photos
     ports:
       - "3000:3000"
     depends_on:
@@ -29,3 +31,4 @@ services:
 
 volumes:
   database:
+  photos:

@@ -1,4 +1,7 @@
 import { randomBytes } from "node:crypto";
+import { mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import path from "node:path";
 import type { FastifyInstance } from "fastify";
 import { afterAll, beforeAll, beforeEach } from "vitest";
 import { buildApp } from "../src/app.js";
@@ -9,10 +12,12 @@ const adminUrl = process.env.TEST_DATABASE_URL ?? "postgres://lostfound:lostfoun
 const name = `lostfound_test_${randomBytes(4).toString("hex")}`;
 let admin: Db;
 export let db: Db;
-let app: FastifyInstance;
+export let app: FastifyInstance;
+export let photoDirectory: string;
 export const sent = new Map<string, string>();
 
 beforeAll(async () => {
+  photoDirectory = await mkdtemp(path.join(tmpdir(), "lostfound-photos-"));
   admin = connect(adminUrl);
   await admin.query(`CREATE DATABASE ${name}`);
   const url = new URL(adminUrl);
@@ -23,12 +28,12 @@ beforeAll(async () => {
 });
 
 beforeEach(async () => {
-  await db.query("TRUNCATE false_claims, messages, claims, groups, group_domains, users, sign_in_codes, sessions, posts RESTART IDENTITY CASCADE");
+  await db.query("TRUNCATE photos, reports, notifications, alerts, false_claims, messages, claims, groups, group_domains, users, sign_in_codes, sessions, posts RESTART IDENTITY CASCADE");
   await db.query("INSERT INTO groups (name, kind, bans_enabled) VALUES ('Uni', 'school', true), ('Acme', 'office', false)");
   await db.query("INSERT INTO group_domains VALUES ('uni.edu', 1), ('acme.com', 2)");
   sent.clear();
   await app?.close();
-  app = await buildApp({ db, sender: { send: async (to, code) => void sent.set(to.address, code) } });
+  app = await buildApp({ db, photoDirectory, sender: { send: async (to, code) => void sent.set(to.address, code) } });
 });
 
 afterAll(async () => {
@@ -36,9 +41,10 @@ afterAll(async () => {
   await db?.end();
   await admin.query(`DROP DATABASE IF EXISTS ${name}`);
   await admin.end();
+  await rm(photoDirectory, { recursive: true, force: true });
 });
 
-export async function call(method: "GET" | "POST" | "PATCH" | "PUT", url: string, token?: string, payload?: object) {
+export async function call(method: "GET" | "POST" | "PATCH" | "PUT" | "DELETE", url: string, token?: string, payload?: object) {
   const response = await app.inject({ method, url, payload, headers: token ? { authorization: `Bearer ${token}` } : {} });
   return { status: response.statusCode, body: response.body ? response.json() : null };
 }

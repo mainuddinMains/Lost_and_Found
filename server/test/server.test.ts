@@ -7,7 +7,7 @@ test("health check answers", async () => {
 
 test("a school email joins that school, and signing in again keeps the account", async () => {
   const token = await signIn({ email: "ana@uni.edu" }, "Ana");
-  expect((await call("GET", "/me", token)).body).toEqual({ displayName: "Ana", email: "ana@uni.edu", phone: null, group: "Uni", falseClaims: 0, bannedUntil: null });
+  expect((await call("GET", "/me", token)).body).toEqual({ displayName: "Ana", email: "ana@uni.edu", phone: null, group: "Uni", isAdmin: false, falseClaims: 0, bannedUntil: null });
   const again = await signIn({ email: "ana@uni.edu" });
   expect((await call("GET", "/me", again)).body.displayName).toBe("Ana");
 });
