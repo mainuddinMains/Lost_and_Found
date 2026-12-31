@@ -59,6 +59,9 @@ docker compose exec server node dist/scripts/set-admin.js --email person@school.
 | `PUT /claims/:id/share-phone` | Agrees to share your number, or stops, with `share` |
 | `POST /claims/:id/confirm-return` | Confirms the handover. When both people have, the post is marked returned. |
 | `PUT /claims/:id/thank-you` | The owner leaves a `note` |
+| `GET /posts/:id/matches` | Lists possible matches for your own post, best first |
+| `GET /notifications`, `POST /notifications/read` | Lists new found items that fit your lost post or an alert, and marks them read `upTo` an id |
+| `GET /alerts`, `POST /alerts`, `DELETE /alerts/:id` | Your alerts, such as "blue bags found near here". `near` takes a place and `radiusMetres`. |
 | `POST /posts/:id/reports` | Reports a fake post, with a `reason` |
 
 For the admin of a school or office:
@@ -77,6 +80,7 @@ Everything except `/health`, `request-code` and `verify` needs the header `autho
 - There are no passwords. People prove they own a school or work email, or a phone number, with a code.
 - An email account sees only its own school's or office's posts. A phone account sees only community posts, by distance.
 - Other people see a rough area of about 280 metres, never the exact spot.
+- A lost and a found post can match when they have the same item type, sit in the same school, office or area (within 5 km), and the item was found no earlier than the day before it was lost. Matches with a fitting colour come first, then the nearest. Only a fitting colour sends a notification.
 - An anonymous poster's name is never sent to other people, except the admin of their school or office.
 - In communities, a reported post shows a warning, and is hidden once three different people report it. In schools and offices, reports go to the admin.
 - Once a claim is accepted, that person sees the exact spot and, in communities, the address or contact for the item. Nobody else does.
@@ -87,7 +91,7 @@ Everything except `/health`, `request-code` and `verify` needs the header `autho
 
 ## Not built yet
 
-Sending codes by email and text, photos and automatic blurring, matching and alerts, one account in both a school and a community, and removing old posts.
+Sending codes by email and text, photos and automatic blurring, push notifications on the phone (the app can already read them from `/notifications`), one account in both a school and a community, and removing old posts.
 
 ## Working on the code
 

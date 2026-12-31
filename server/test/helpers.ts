@@ -23,7 +23,7 @@ beforeAll(async () => {
 });
 
 beforeEach(async () => {
-  await db.query("TRUNCATE false_claims, messages, claims, groups, group_domains, users, sign_in_codes, sessions, posts RESTART IDENTITY CASCADE");
+  await db.query("TRUNCATE reports, notifications, alerts, false_claims, messages, claims, groups, group_domains, users, sign_in_codes, sessions, posts RESTART IDENTITY CASCADE");
   await db.query("INSERT INTO groups (name, kind, bans_enabled) VALUES ('Uni', 'school', true), ('Acme', 'office', false)");
   await db.query("INSERT INTO group_domains VALUES ('uni.edu', 1), ('acme.com', 2)");
   sent.clear();
