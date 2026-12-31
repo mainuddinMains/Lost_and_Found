@@ -11,6 +11,7 @@
     "build": "tsc -p tsconfig.build.json",
     "start": "node dist/src/main.js",
     "group:add": "tsx --env-file-if-exists=.env scripts/add-group.ts",
+    "admin:set": "tsx --env-file-if-exists=.env scripts/set-admin.ts",
     "typecheck": "tsc --noEmit",
     "test": "vitest run"
   },

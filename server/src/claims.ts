@@ -35,6 +35,7 @@ interface ClaimRow {
   post_title: string;
   post_kind: "lost" | "found";
   post_anonymous: boolean;
+  post_hidden: boolean;
   author_id: number;
   author_name: string | null;
   author_phone: string | null;
@@ -45,7 +46,7 @@ interface ClaimRow {
 
 // Communities (no group) always use the ban steps.
 const SELECT_CLAIM = `
-  SELECT c.*, p.title AS post_title, p.kind AS post_kind, p.anonymous AS post_anonymous, p.author_id,
+  SELECT c.*, p.title AS post_title, p.kind AS post_kind, p.anonymous AS post_anonymous, p.hidden_at IS NOT NULL AS post_hidden, p.author_id,
     a.display_name AS author_name, a.phone AS author_phone,
     u.display_name AS claimant_name, u.phone AS claimant_phone,
     COALESCE(g.bans_enabled, true) AS bans_apply
@@ -118,7 +119,7 @@ export function claimRoutes(app: FastifyInstance, db: Db): void {
 
     const claim = await transaction(db, async (client) => {
       const { rows: posts } = await client.query<{ author_id: number; status: string }>(
-        "SELECT author_id, status FROM posts WHERE id = $1 AND group_id IS NOT DISTINCT FROM $2 FOR UPDATE",
+        "SELECT author_id, status FROM posts WHERE id = $1 AND group_id IS NOT DISTINCT FROM $2 AND hidden_at IS NULL FOR UPDATE",
         [postId, user.group_id],
       );
       const post = posts[0];
@@ -160,6 +161,7 @@ export function claimRoutes(app: FastifyInstance, db: Db): void {
     return change(idParams.parse(request.params).id, user, async (client, claim) => {
       if (!isAuthor(claim, user)) throw notAllowed("Only the person who made the post can accept a claim.");
       requireStatus(claim, "pending", "This claim isn't waiting for an answer.");
+      if (claim.post_hidden) throw new AppError(409, "post_hidden", "This post was hidden, so claims on it can't be accepted.");
       const post = await client.query("UPDATE posts SET status = 'claimed' WHERE id = $1 AND status = 'open'", [claim.post_id]);
       if (post.rowCount === 0) throw new AppError(409, "already_claimed", "You have already accepted another claim.");
       await client.query("UPDATE claims SET status = 'accepted' WHERE id = $1", [claim.id]);

@@ -38,7 +38,7 @@ afterAll(async () => {
   await admin.end();
 });
 
-export async function call(method: "GET" | "POST" | "PATCH" | "PUT", url: string, token?: string, payload?: object) {
+export async function call(method: "GET" | "POST" | "PATCH" | "PUT" | "DELETE", url: string, token?: string, payload?: object) {
   const response = await app.inject({ method, url, payload, headers: token ? { authorization: `Bearer ${token}` } : {} });
   return { status: response.statusCode, body: response.body ? response.json() : null };
 }

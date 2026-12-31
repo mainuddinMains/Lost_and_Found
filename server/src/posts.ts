@@ -65,6 +65,8 @@ interface PostRow {
   holding_details: string | null;
   status: "open" | "claimed" | "returned";
   viewer_accepted: boolean;
+  hidden_at: Date | null;
+  reported: boolean;
   created_at: Date;
   exact_lat: number | null;
   exact_lng: number | null;
@@ -77,7 +79,8 @@ const SELECT_POST = `
   SELECT p.*, u.display_name AS author_name,
     ST_Y(p.exact_location::geometry) AS exact_lat, ST_X(p.exact_location::geometry) AS exact_lng,
     ST_Y(p.rough_location::geometry) AS rough_lat, ST_X(p.rough_location::geometry) AS rough_lng,
-    EXISTS (SELECT 1 FROM claims c WHERE c.post_id = p.id AND c.claimant_id = $1 AND c.status IN ('accepted', 'returned')) AS viewer_accepted
+    EXISTS (SELECT 1 FROM claims c WHERE c.post_id = p.id AND c.claimant_id = $1 AND c.status IN ('accepted', 'returned')) AS viewer_accepted,
+    EXISTS (SELECT 1 FROM reports r WHERE r.post_id = p.id) AS reported
   FROM posts p JOIN users u ON u.id = p.author_id`;
 
 /** The only place a database row becomes a reply, so private fields are decided here. */
@@ -95,10 +98,14 @@ function present(row: PostRow, viewer: User) {
     description: row.description,
     colour: row.colour,
     happenedOn: row.happened_on,
-    postedBy: row.anonymous ? null : row.author_name,
+    // Posts reach only their own group, so an admin here is always that group's admin.
+    postedBy: row.anonymous && !viewer.is_admin ? null : row.author_name,
     anonymous: row.anonymous,
     mine,
     status: row.status,
+    // In communities everyone sees a warning. Elsewhere the report goes to the admin.
+    reported: row.reported && (row.group_id === null || viewer.is_admin),
+    hidden: row.hidden_at !== null,
     roughLocation: row.rough_lat === null ? null : { latitude: row.rough_lat, longitude: row.rough_lng },
     exactLocation: trusted && row.exact_lat !== null ? { latitude: row.exact_lat, longitude: row.exact_lng } : null,
     heldAt: row.held_at,
@@ -111,8 +118,10 @@ export function postRoutes(app: FastifyInstance, db: Db): void {
   async function findPost(id: number, viewer: User) {
     // IS NOT DISTINCT FROM also matches NULL with NULL, which is the community space.
     const { rows } = await db.query<PostRow>(`${SELECT_POST} WHERE p.id = $2 AND p.group_id IS NOT DISTINCT FROM $3`, [viewer.id, id, viewer.group_id]);
-    if (!rows[0]) throw new AppError(404, "post_not_found", "That post doesn't exist.");
-    return present(rows[0], viewer);
+    const post = rows[0];
+    // A hidden post stays visible to its author, the admin, and someone already collecting the item.
+    if (!post || (post.hidden_at && post.author_id !== viewer.id && !post.viewer_accepted && !viewer.is_admin)) throw new AppError(404, "post_not_found", "That post doesn't exist.");
+    return present(post, viewer);
   }
 
   app.post("/posts", async (request, reply) => {
@@ -169,7 +178,7 @@ export function postRoutes(app: FastifyInstance, db: Db): void {
       where.push(condition(`$${values.length}`));
     };
     // Your own list keeps returned items. Everyone else only needs the ones still out there.
-    where.push(query.mine ? "p.author_id = $1" : "p.status <> 'returned'");
+    where.push(query.mine ? "p.author_id = $1" : "p.status <> 'returned' AND p.hidden_at IS NULL");
     if (query.kind) add((p) => `p.kind = ${p}`, query.kind);
     if (query.itemType) add((p) => `p.item_type = ${p}`, query.itemType);
     if (query.before) add((p) => `p.id < ${p}`, query.before);

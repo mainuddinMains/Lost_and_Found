@@ -32,7 +32,11 @@ To add a school or office, so that people with its email addresses can sign up:
 docker compose exec server node dist/scripts/add-group.js --name "My School" --kind school --domain school.edu
 ```
 
-Repeat `--domain` if it uses several, such as `student.school.edu`.
+Repeat `--domain` if it uses several, such as `student.school.edu`. To make someone its admin, once they have signed up:
+
+```sh
+docker compose exec server node dist/scripts/set-admin.js --email person@school.edu
+```
 
 ## What it can do
 
@@ -55,6 +59,16 @@ Repeat `--domain` if it uses several, such as `student.school.edu`.
 | `PUT /claims/:id/share-phone` | Agrees to share your number, or stops, with `share` |
 | `POST /claims/:id/confirm-return` | Confirms the handover. When both people have, the post is marked returned. |
 | `PUT /claims/:id/thank-you` | The owner leaves a `note` |
+| `POST /posts/:id/reports` | Reports a fake post, with a `reason` |
+
+For the admin of a school or office:
+
+| Request | What it does |
+| --- | --- |
+| `GET /admin/reports` | Lists reported posts and the reasons |
+| `POST /admin/posts/:id/remove` or `/dismiss-reports` | Removes a post, or clears its reports |
+| `PATCH /admin/group` | Turns a school's false-claim bans on or off with `bansEnabled` |
+| `GET /admin/false-claims`, `DELETE /admin/false-claims/:id` | Lists the school's false claims, or undoes one. Its ban goes, and later ones move down a step. |
 
 Everything except `/health`, `request-code` and `verify` needs the header `authorization: Bearer <token>`.
 
@@ -63,16 +77,17 @@ Everything except `/health`, `request-code` and `verify` needs the header `autho
 - There are no passwords. People prove they own a school or work email, or a phone number, with a code.
 - An email account sees only its own school's or office's posts. A phone account sees only community posts, by distance.
 - Other people see a rough area of about 280 metres, never the exact spot.
-- An anonymous poster's name is never sent to other people.
+- An anonymous poster's name is never sent to other people, except the admin of their school or office.
+- In communities, a reported post shows a warning, and is hidden once three different people report it. In schools and offices, reports go to the admin.
 - Once a claim is accepted, that person sees the exact spot and, in communities, the address or contact for the item. Nobody else does.
 - When rejecting a claim, the poster says whether it was an honest mistake or a scam. A mistake has no effect. A scam counts as a false claim: first a warning, then bans of 15 days, 1 month, 2 months and 3 months. They are forgotten after two years. The steps and the two years are at the top of `src/bans.ts`.
-- Communities and schools use those steps. A school can turn them off (`bans_enabled` in the `groups` table), and offices never use them.
+- Communities and schools use those steps. A school's admin can turn them off, and offices never use them.
 - A ban stops new posts and claims. The person can still read, and finish a return already agreed.
 - When an item goes back to someone, other waiting claims close without counting as false.
 
 ## Not built yet
 
-Sending codes by email and text, photos and automatic blurring, matching and alerts, reports of fake posts, group admins, one account in both a school and a community, and removing old posts.
+Sending codes by email and text, photos and automatic blurring, matching and alerts, one account in both a school and a community, and removing old posts.
 
 ## Working on the code
 
