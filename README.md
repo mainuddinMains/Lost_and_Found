@@ -17,3 +17,4 @@ An open source app that helps people in schools, offices and communities get los
 There are no screens yet. [`server/README.md`](server/README.md) shows how to sign up and make a post from the terminal.
 
 **Not ready for real people yet:** sign-in codes are printed in the server's log instead of being sent by email or text.
+
