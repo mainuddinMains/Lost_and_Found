@@ -1,0 +1,31 @@
+services:
+  database:
+    # The PostGIS maintainers' multi-platform build: the main postgis/postgis image has no Apple silicon version.
+    image: imresamu/postgis:17-3.5
+    environment:
+      POSTGRES_USER: lostfound
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-lostfound}
+      POSTGRES_DB: lostfound
+    ports:
+      - "127.0.0.1:5432:5432"
+    volumes:
+      - database:/var/lib/postgresql/data
+    healthcheck:
+      # Checking over TCP waits out the image's temporary first-run server.
+      test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-U", "lostfound"]
+      interval: 3s
+      retries: 20
+
+  server:
+    build: ./server
+    environment:
+      DATABASE_URL: postgres://lostfound:${POSTGRES_PASSWORD:-lostfound}@database:5432/lostfound
+    ports:
+      - "3000:3000"
+    depends_on:
+      database:
+        condition: service_healthy
+    restart: unless-stopped
+
+volumes:
+  database:

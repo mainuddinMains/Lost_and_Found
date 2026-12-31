@@ -1,0 +1,188 @@
+import type { FastifyInstance } from "fastify";
+import { z } from "zod";
+import { requireUser, type User } from "./auth.js";
+import type { Db } from "./db.js";
+import { AppError } from "./errors.js";
+
+const PAGE_SIZE = 30;
+const ITEM_TYPES = ["phone", "electronics", "wallet", "keys", "bag", "clothing", "id_card", "document", "bottle", "jewellery", "pet", "other"] as const;
+
+/** Rough points sit on a grid of about 280 metres, so a post never reveals the exact spot. */
+const ROUGH_GRID_DEGREES = 0.0025;
+const rough = (degrees: number) => Number((Math.round(degrees / ROUGH_GRID_DEGREES) * ROUGH_GRID_DEGREES).toFixed(4));
+
+const latitude = z.number().min(-90).max(90);
+const longitude = z.number().min(-180).max(180);
+
+const common = {
+  itemType: z.enum(ITEM_TYPES),
+  title: z.string().trim().min(3).max(100),
+  description: z.string().trim().min(1).max(2000),
+  colour: z.string().trim().toLowerCase().min(1).max(30).optional(),
+  // One day of slack, because "today" depends on the person's time zone.
+  happenedOn: z.iso.date().refine((day) => Date.parse(day) <= Date.now() + 86_400_000, "The date can't be in the future"),
+  anonymous: z.boolean().default(false),
+  location: z.strictObject({ latitude, longitude }).optional(),
+};
+
+const createBody = z.discriminatedUnion("kind", [
+  z.strictObject({ kind: z.literal("lost"), ...common }),
+  z.strictObject({
+    kind: z.literal("found"),
+    ...common,
+    heldAt: z.enum(["drop_off_point", "finder", "place", "person"]),
+    holdingDetails: z.string().trim().min(1).max(500).optional(),
+  }),
+]);
+
+const listQuery = z
+  .strictObject({
+    kind: z.enum(["lost", "found"]).optional(),
+    itemType: z.enum(ITEM_TYPES).optional(),
+    latitude: z.coerce.number().pipe(latitude).optional(),
+    longitude: z.coerce.number().pipe(longitude).optional(),
+    radiusMetres: z.coerce.number().min(100).max(100_000).default(1000),
+    before: z.coerce.number().int().positive().max(Number.MAX_SAFE_INTEGER).optional(),
+  })
+  .refine((q) => (q.latitude === undefined) === (q.longitude === undefined), "Send latitude and longitude together");
+
+const idParams = z.object({ id: z.coerce.number().int().positive().max(Number.MAX_SAFE_INTEGER) });
+
+interface PostRow {
+  id: number;
+  author_id: number;
+  author_name: string | null;
+  group_id: number | null;
+  kind: "lost" | "found";
+  item_type: string;
+  title: string;
+  description: string;
+  colour: string | null;
+  happened_on: string;
+  anonymous: boolean;
+  held_at: string | null;
+  holding_details: string | null;
+  created_at: Date;
+  exact_lat: number | null;
+  exact_lng: number | null;
+  rough_lat: number | null;
+  rough_lng: number | null;
+}
+
+const SELECT_POST = `
+  SELECT p.*, u.display_name AS author_name,
+    ST_Y(p.exact_location::geometry) AS exact_lat, ST_X(p.exact_location::geometry) AS exact_lng,
+    ST_Y(p.rough_location::geometry) AS rough_lat, ST_X(p.rough_location::geometry) AS rough_lng
+  FROM posts p JOIN users u ON u.id = p.author_id`;
+
+/** The only place a database row becomes a reply, so private fields are decided here. */
+function present(row: PostRow, viewer: User) {
+  const mine = row.author_id === viewer.id;
+  // Schools and offices tell everyone which desk has the item. In communities the
+  // address or contact stays private until a claim is accepted (claims come later).
+  const showHolding = mine || row.group_id !== null;
+  return {
+    id: row.id,
+    kind: row.kind,
+    itemType: row.item_type,
+    title: row.title,
+    description: row.description,
+    colour: row.colour,
+    happenedOn: row.happened_on,
+    postedBy: row.anonymous ? null : row.author_name,
+    anonymous: row.anonymous,
+    mine,
+    roughLocation: row.rough_lat === null ? null : { latitude: row.rough_lat, longitude: row.rough_lng },
+    exactLocation: mine && row.exact_lat !== null ? { latitude: row.exact_lat, longitude: row.exact_lng } : null,
+    heldAt: row.held_at,
+    holdingDetails: showHolding ? row.holding_details : null,
+    createdAt: row.created_at.toISOString(),
+  };
+}
+
+export function postRoutes(app: FastifyInstance, db: Db): void {
+  async function findPost(id: number, viewer: User) {
+    // IS NOT DISTINCT FROM also matches NULL with NULL, which is the community space.
+    const { rows } = await db.query<PostRow>(`${SELECT_POST} WHERE p.id = $1 AND p.group_id IS NOT DISTINCT FROM $2`, [id, viewer.group_id]);
+    if (!rows[0]) throw new AppError(404, "post_not_found", "That post doesn't exist.");
+    return present(rows[0], viewer);
+  }
+
+  app.post("/posts", async (request, reply) => {
+    const user = await requireUser(db, request);
+    const post = createBody.parse(request.body);
+    const inCommunity = user.group_id === null;
+
+    if (!post.anonymous && !user.display_name) {
+      throw new AppError(409, "name_needed", "Add your name first, or post anonymously.");
+    }
+    if (inCommunity && !post.location) {
+      throw new AppError(400, "location_needed", "Community posts need a location.");
+    }
+    if (post.kind === "found") {
+      if (inCommunity === (post.heldAt === "drop_off_point")) {
+        throw new AppError(400, "wrong_holder", inCommunity
+          ? "In a community, say whether you have the item, left it at a place, or gave it to a person."
+          : "In a school or office, take the item to a drop-off point and say which one.");
+      }
+      if (post.heldAt !== "finder" && !post.holdingDetails) {
+        throw new AppError(400, "holding_details_needed", "Say which place or person has the item.");
+      }
+    }
+
+    const { latitude: lat = null, longitude: lng = null } = post.location ?? {};
+    const { rows } = await db.query<{ id: number }>(
+      `INSERT INTO posts (author_id, group_id, kind, item_type, title, description, colour, happened_on, anonymous,
+         held_at, holding_details, exact_location, rough_location)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11,
+         ST_MakePoint($12, $13)::geography, ST_MakePoint($14, $15)::geography)
+       RETURNING id`,
+      [
+        user.id, user.group_id, post.kind, post.itemType, post.title, post.description, post.colour ?? null, post.happenedOn, post.anonymous,
+        post.kind === "found" ? post.heldAt : null,
+        post.kind === "found" ? (post.holdingDetails ?? null) : null,
+        lng, lat, lng === null ? null : rough(lng), lat === null ? null : rough(lat),
+      ],
+    );
+    return reply.status(201).send(await findPost(rows[0]!.id, user));
+  });
+
+  app.get("/posts", async (request) => {
+    const user = await requireUser(db, request);
+    const query = listQuery.parse(request.query);
+    if (user.group_id === null && query.latitude === undefined) {
+      throw new AppError(400, "location_needed", "Send latitude and longitude to see community posts near you.");
+    }
+
+    const values: unknown[] = [user.group_id];
+    const where = ["p.group_id IS NOT DISTINCT FROM $1"];
+    const add = (condition: (placeholder: string) => string, value: unknown) => {
+      values.push(value);
+      where.push(condition(`$${values.length}`));
+    };
+    if (query.kind) add((p) => `p.kind = ${p}`, query.kind);
+    if (query.itemType) add((p) => `p.item_type = ${p}`, query.itemType);
+    if (query.before) add((p) => `p.id < ${p}`, query.before);
+    if (query.latitude !== undefined) {
+      values.push(query.longitude, query.latitude, query.radiusMetres);
+      const n = values.length;
+      where.push(`ST_DWithin(p.rough_location, ST_MakePoint($${n - 2}, $${n - 1})::geography, $${n})`);
+    }
+
+    // One extra row tells us whether there is another page.
+    const { rows } = await db.query<PostRow>(
+      `${SELECT_POST} WHERE ${where.join(" AND ")} ORDER BY p.id DESC LIMIT ${PAGE_SIZE + 1}`,
+      values,
+    );
+    const page = rows.slice(0, PAGE_SIZE);
+    return {
+      posts: page.map((row) => present(row, user)),
+      nextBefore: rows.length > PAGE_SIZE ? page.at(-1)!.id : null,
+    };
+  });
+
+  app.get("/posts/:id", async (request) => {
+    const user = await requireUser(db, request);
+    return findPost(idParams.parse(request.params).id, user);
+  });
+}
