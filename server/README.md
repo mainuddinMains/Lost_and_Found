@@ -52,7 +52,8 @@ docker compose exec server node dist/scripts/set-admin.js --email person@school.
 | `GET /posts/:id` | Shows one post |
 | `POST /posts/:id/claims` | Answers a post: "that's mine" on a found item, or "I found it" on a lost one. `details` holds the proof. |
 | `GET /claims`, `GET /claims/:id` | Shows claims you made and claims on your posts. Filter: `postId`. |
-| `POST /claims/:id/accept` or `/reject` | The poster decides |
+| `POST /claims/:id/accept` | The poster says yes |
+| `POST /claims/:id/reject` | The poster says no, with a `reason`: `honest_mistake` or `scam` |
 | `POST /claims/:id/cancel` | Withdraws a claim, or calls off an accepted one so the item can be claimed again |
 | `GET` and `POST /claims/:id/messages` | The chat, open once a claim is accepted. Send `after` to get only newer messages. |
 | `PUT /claims/:id/share-phone` | Agrees to share your number, or stops, with `share` |
@@ -84,8 +85,13 @@ Everything except `/health`, `request-code` and `verify` needs the header `autho
 - An anonymous poster's name is never sent to other people, except the admin of their school or office.
 - In communities, a reported post shows a warning, and is hidden once three different people report it. In schools and offices, reports go to the admin.
 - Once a claim is accepted, that person sees the exact spot and, in communities, the address or contact for the item. Nobody else does.
+<<<<<<< HEAD
 - Rejecting a claim on a found item counts as a false claim: first a warning, then bans of 15 days, 1 month, 2 months and 3 months. They are forgotten after two years. The steps and the two years are at the top of `src/bans.ts`.
 - Communities and schools use those steps. A school's admin can turn them off, and offices never use them.
+=======
+- When rejecting a claim, the poster says whether it was an honest mistake or a scam. A mistake has no effect. A scam counts as a false claim: first a warning, then bans of 15 days, 1 month, 2 months and 3 months. They are forgotten after two years. The steps and the two years are at the top of `src/bans.ts`.
+- Communities and schools use those steps. A school can turn them off (`bans_enabled` in the `groups` table), and offices never use them.
+>>>>>>> claude/project-thread-bdpj2t
 - A ban stops new posts and claims. The person can still read, and finish a return already agreed.
 - When an item goes back to someone, other waiting claims close without counting as false.
 

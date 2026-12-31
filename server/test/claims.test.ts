@@ -13,7 +13,8 @@ async function community() {
 }
 const makePost = async (token: string, post: object = found) => (await call("POST", "/posts", token, post)).body.id as number;
 const claim = async (token: string, postId: number) => (await call("POST", `/posts/${postId}/claims`, token, proof)).body.id as number;
-const act = (token: string, id: number, action: string) => call("POST", `/claims/${id}/${action}`, token);
+const act = (token: string, id: number, action: string, body?: object) => call("POST", `/claims/${id}/${action}`, token, body);
+const reject = (token: string, id: number, reason: "honest_mistake" | "scam") => act(token, id, "reject", { reason });
 
 test("the whole way back: claim, accept, chat, both confirm, thank you", async () => {
   const { finder, owner, other } = await community();
@@ -56,7 +57,7 @@ test("outsiders can't see or touch a claim", async () => {
   const id = await claim(owner, post);
   expect((await call("GET", `/claims/${id}`, other)).status).toBe(404);
   expect((await call("GET", `/claims/${id}/messages`, other)).status).toBe(404);
-  for (const action of ["accept", "reject", "cancel", "confirm-return"]) expect((await act(other, id, action)).status).toBe(404);
+  for (const action of ["accept", "reject", "cancel", "confirm-return"]) expect((await act(other, id, action, action === "reject" ? { reason: "scam" } : undefined)).status).toBe(404);
   expect((await act(owner, id, "accept")).status).toBe(403);
   expect((await call("POST", `/posts/${post}/claims`, student, proof)).status).toBe(404);
   expect((await call("POST", `/posts/${post}/claims`, finder, proof)).status).toBe(403);
@@ -84,7 +85,7 @@ test("a person gets one try per post, unless they withdraw it", async () => {
   expect((await call("POST", `/posts/${post}/claims`, owner, proof)).body.error).toBe("already_tried");
   await act(owner, id, "cancel");
   const again = await claim(owner, post);
-  await act(finder, again, "reject");
+  await reject(finder, again, "honest_mistake");
   expect((await call("POST", `/posts/${post}/claims`, owner, proof)).body.error).toBe("already_tried");
 });
 
@@ -93,7 +94,7 @@ test("false claims lead to a warning, 15 days, a month, then 2 and 3 months", as
   const days: (number | null)[] = [];
   for (let i = 0; i < 6; i++) {
     const id = await claim(owner, await makePost(finder));
-    await act(finder, id, "reject");
+    await reject(finder, id, "scam");
     const { falseClaims, bannedUntil } = (await call("GET", "/me", owner)).body;
     expect(falseClaims).toBe(i + 1);
     days.push(bannedUntil && Math.round((Date.parse(bannedUntil) - Date.now()) / 86_400_000));
@@ -113,7 +114,7 @@ test("false claims lead to a warning, 15 days, a month, then 2 and 3 months", as
   await db.query("UPDATE false_claims SET created_at = now() - interval '23 months'");
   expect((await call("GET", "/me", owner)).body.falseClaims).toBe(6);
   await db.query("UPDATE false_claims SET created_at = now() - interval '25 months'");
-  await act(finder, await claim(owner, await makePost(finder)), "reject");
+  await reject(finder, await claim(owner, await makePost(finder)), "scam");
   expect((await call("GET", "/me", owner)).body).toMatchObject({ falseClaims: 1, bannedUntil: null });
 });
 
@@ -131,7 +132,7 @@ test("schools count false claims, unless turned off, and offices never do", asyn
     const finder = await signIn({ email: `finder${Math.random()}@${domain}` }, "Fin");
     const owner = await signIn({ email: `owner${Math.random()}@${domain}` }, "Own");
     const id = await claim(owner, await makePost(finder, { ...found, heldAt: "drop_off_point", holdingDetails: "Library" }));
-    await act(finder, id, "reject");
+    await reject(finder, id, "scam");
     return (await call("GET", "/me", owner)).body.falseClaims;
   };
   expect(await strikes("uni.edu")).toBe(1);
@@ -140,11 +141,9 @@ test("schools count false claims, unless turned off, and offices never do", asyn
   expect(await strikes("uni.edu")).toBe(0);
 });
 
-test("answering a lost post works the other way round, and a mix-up is not a false claim", async () => {
-  const { finder, owner, other } = await community();
+test("answering a lost post works the other way round", async () => {
+  const { finder, owner } = await community();
   const post = await makePost(owner, { ...lost, location: here });
-  await act(owner, await claim(other, post), "reject");
-  expect((await call("GET", "/me", other)).body.falseClaims).toBe(0);
   const id = await claim(finder, post);
   await act(owner, id, "accept");
   await act(owner, id, "confirm-return");
@@ -164,4 +163,12 @@ test("phone numbers show only while both agree, and an anonymous name never does
   expect((await call("GET", `/claims/${id}`, owner)).body.otherPerson).toMatchObject({ name: null, phone: "+15550100001" });
   await share(finder, false);
   expect((await call("GET", `/claims/${id}`, owner)).body.otherPerson.phone).toBeNull();
+});
+
+test("an honest mistake is never held against anyone, and the poster must say which it was", async () => {
+  const { finder, owner } = await community();
+  const id = await claim(owner, await makePost(finder));
+  expect((await act(finder, id, "reject")).status).toBe(400);
+  expect((await reject(finder, id, "honest_mistake")).body.status).toBe("rejected");
+  expect((await call("GET", "/me", owner)).body).toMatchObject({ falseClaims: 0, bannedUntil: null });
 });

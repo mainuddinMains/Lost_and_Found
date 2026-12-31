@@ -60,7 +60,7 @@ test("a school's admin can turn bans off, and undo a false claim", async () => {
   const { admin, author, student } = await school();
   const { id: post } = (await call("POST", "/posts", author, { ...lost, kind: "found", heldAt: "drop_off_point", holdingDetails: "Library" })).body;
   const { id: claim } = (await call("POST", `/posts/${post}/claims`, student, { details: "Mine" })).body;
-  await call("POST", `/claims/${claim}/reject`, author);
+  await call("POST", `/claims/${claim}/reject`, author, { reason: "scam" });
 
   const { falseClaims } = (await call("GET", "/admin/false-claims", admin)).body;
   expect(falseClaims).toMatchObject([{ name: "Ben", bannedUntil: null }]);
