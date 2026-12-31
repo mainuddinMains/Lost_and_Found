@@ -1,14 +1,17 @@
 import type { FastifyInstance, FastifyRequest } from "fastify";
 import { z } from "zod";
 import { requireUser, type User } from "./auth.js";
+import { undoFalseClaim } from "./bans.js";
 import { transaction, type Db } from "./db.js";
 import { AppError } from "./errors.js";
-import { idParams } from "./input.js";
+import { id, idParams } from "./input.js";
 
 /** In communities, a post is hidden once this many different people report it. */
 const REPORTS_TO_HIDE = 3;
+const PAGE_SIZE = 100;
 
 const reportBody = z.strictObject({ reason: z.string().trim().min(1).max(500) });
+const listQuery = z.strictObject({ before: id.optional() });
 const groupBody = z.strictObject({ bansEnabled: z.boolean() });
 
 type Admin = User & { group_id: number };
@@ -84,26 +87,35 @@ export function reportRoutes(app: FastifyInstance, db: Db): void {
   /** So a school's admin can see the false claims behind bans, and undo a mistaken one. */
   app.get("/admin/false-claims", async (request) => {
     const admin = await requireAdmin(db, request);
+    const { before } = listQuery.parse(request.query);
     const { rows } = await db.query<{ id: number; name: string | null; email: string; banned_until: Date | null; created_at: Date }>(
       `SELECT f.id, u.display_name AS name, u.email, f.banned_until, f.created_at
-       FROM false_claims f JOIN users u ON u.id = f.user_id WHERE u.group_id = $1 ORDER BY f.id DESC LIMIT 100`,
-      [admin.group_id],
+       FROM false_claims f JOIN users u ON u.id = f.user_id WHERE u.group_id = $1 AND ($2::bigint IS NULL OR f.id < $2)
+       ORDER BY f.id DESC LIMIT ${PAGE_SIZE + 1}`,
+      [admin.group_id, before ?? null],
     );
+    const page = rows.slice(0, PAGE_SIZE);
     return {
-      falseClaims: rows.map((row) => ({
+      falseClaims: page.map((row) => ({
         id: row.id, name: row.name, email: row.email,
         bannedUntil: row.banned_until?.toISOString() ?? null,
         createdAt: row.created_at.toISOString(),
       })),
+      nextBefore: rows.length > PAGE_SIZE ? page.at(-1)!.id : null,
     };
   });
 
   app.delete("/admin/false-claims/:id", async (request, reply) => {
     const admin = await requireAdmin(db, request);
-    const { rowCount } = await db.query("DELETE FROM false_claims f USING users u WHERE u.id = f.user_id AND f.id = $1 AND u.group_id = $2", [
-      idParams.parse(request.params).id, admin.group_id,
-    ]);
-    if (rowCount === 0) throw new AppError(404, "false_claim_not_found", "That record doesn't exist.");
+    const falseClaimId = idParams.parse(request.params).id;
+    await transaction(db, async (client) => {
+      const { rows } = await client.query<{ user_id: number }>(
+        "SELECT f.user_id FROM false_claims f JOIN users u ON u.id = f.user_id WHERE f.id = $1 AND u.group_id = $2",
+        [falseClaimId, admin.group_id],
+      );
+      if (!rows[0]) throw new AppError(404, "false_claim_not_found", "That record doesn't exist.");
+      await undoFalseClaim(client, rows[0].user_id, falseClaimId);
+    });
     return reply.status(204).send();
   });
 }

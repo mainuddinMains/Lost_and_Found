@@ -59,7 +59,6 @@ docker compose exec server node dist/scripts/set-admin.js --email person@school.
 | `PUT /claims/:id/share-phone` | Agrees to share your number, or stops, with `share` |
 | `POST /claims/:id/confirm-return` | Confirms the handover. When both people have, the post is marked returned. |
 | `PUT /claims/:id/thank-you` | The owner leaves a `note` |
-
 | `GET /posts/:id/matches` | Lists possible matches for your own post, best first |
 | `GET /notifications`, `POST /notifications/read` | Lists new found items that fit your lost post or an alert, and marks them read `upTo` an id |
 | `GET /alerts`, `POST /alerts`, `DELETE /alerts/:id` | Your alerts, such as "blue bags found near here". `near` takes a place and `radiusMetres`. |
@@ -72,7 +71,7 @@ For the admin of a school or office:
 | `GET /admin/reports` | Lists reported posts and the reasons |
 | `POST /admin/posts/:id/remove` or `/dismiss-reports` | Removes a post, or clears its reports |
 | `PATCH /admin/group` | Turns a school's false-claim bans on or off with `bansEnabled` |
-| `GET /admin/false-claims`, `DELETE /admin/false-claims/:id` | Lists the school's false claims, or undoes one along with its ban |
+| `GET /admin/false-claims`, `DELETE /admin/false-claims/:id` | Lists the school's false claims, or undoes one. Its ban goes, and later ones move down a step. |
 
 Everything except `/health`, `request-code` and `verify` needs the header `authorization: Bearer <token>`.
 

@@ -19,11 +19,18 @@ test("in a community, one report warns and three different people hide the post"
   for (let i = 0; i < 3; i++) await report(people[0]!, id); // the same person counts once
   expect((await nearby(people[3]!))[0]).toMatchObject({ id, reported: true });
 
-  await Promise.all([report(people[1]!, id), report(people[2]!, id)]);
+  const { id: claim } = (await call("POST", `/posts/${id}/claims`, people[3]!, { details: "I found it" })).body;
+  await report(people[1]!, id);
+  expect(await nearby(people[3]!)).toHaveLength(1); // two people aren't enough
+  await report(people[2]!, id);
   expect(await nearby(people[3]!)).toEqual([]);
   expect((await call("GET", `/posts/${id}`, people[3]!)).status).toBe(404);
   expect((await call("POST", `/posts/${id}/claims`, people[3]!, { details: "x" })).status).toBe(404);
   expect((await call("GET", `/posts/${id}`, author)).body.hidden).toBe(true);
+
+  // Claims still waiting can be turned down, but no longer accepted.
+  expect((await call("POST", `/claims/${claim}/accept`, author)).body.error).toBe("post_hidden");
+  expect((await call("POST", `/claims/${claim}/reject`, author, { reason: "honest_mistake" })).status).toBe(200);
 });
 
 test("in a school, reports go to the admin, who removes or clears them", async () => {
@@ -71,4 +78,30 @@ test("a school's admin can turn bans off, and undo a false claim", async () => {
   await signIn({ email: "cy@acme.com" });
   await db.query("UPDATE users SET is_admin = true WHERE email = 'cy@acme.com'");
   expect((await call("PATCH", "/admin/group", await signIn({ email: "cy@acme.com" }), { bansEnabled: true })).status).toBe(409);
+});
+
+test("undoing a false claim moves later ones down a step", async () => {
+  const { admin, student } = await school();
+  await db.query(`INSERT INTO false_claims (user_id, banned_until)
+    SELECT id, until FROM users, (VALUES (1, NULL), (2, now() + interval '15 days'), (3, now() + interval '1 month')) v (n, until)
+    WHERE email = 'ben@uni.edu' ORDER BY n`);
+  const days = async () => {
+    const { falseClaims } = (await call("GET", "/admin/false-claims", admin)).body;
+    return falseClaims.map((f: any) => f.bannedUntil && Math.round((Date.parse(f.bannedUntil) - Date.now()) / 86_400_000));
+  };
+  const { falseClaims } = (await call("GET", "/admin/false-claims", admin)).body;
+  await call("DELETE", `/admin/false-claims/${falseClaims[2].id}`, admin);
+  expect(await days()).toEqual([15, null]);
+  await call("DELETE", `/admin/false-claims/${falseClaims[1].id}`, admin);
+  expect(await days()).toEqual([null]);
+  expect((await call("GET", "/me", student)).body).toMatchObject({ falseClaims: 1, bannedUntil: null });
+});
+
+test("the false-claim list comes in pages", async () => {
+  const { admin } = await school();
+  await db.query("INSERT INTO false_claims (user_id) SELECT id FROM users, generate_series(1, 101) WHERE email = 'ben@uni.edu'");
+  const first = (await call("GET", "/admin/false-claims", admin)).body;
+  expect(first.falseClaims).toHaveLength(100);
+  const second = (await call("GET", `/admin/false-claims?before=${first.nextBefore}`, admin)).body;
+  expect(second).toMatchObject({ falseClaims: [{ name: "Ben" }], nextBefore: null });
 });
