@@ -16,5 +16,7 @@ An open source app that helps people in schools, offices and communities get los
 
 There are no screens yet. [`server/README.md`](server/README.md) shows how to sign up and make a post from the terminal.
 
+[`AGENTS.md`](AGENTS.md) explains the project to AI coding tools: what was built step by step, where the code is, and the rules.
+
 **Not ready for real people yet:** sign-in codes are printed in the server's log instead of being sent by email or text.
 
