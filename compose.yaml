@@ -21,7 +21,7 @@ services:
     environment:
       DATABASE_URL: postgres://lostfound:${POSTGRES_PASSWORD:-lostfound}@database:5432/lostfound
     ports:
-      - "3000:3000"
+      - "127.0.0.1:3000:3000"
     depends_on:
       database:
         condition: service_healthy
